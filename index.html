@@ -872,9 +872,20 @@ function icmp6(C,P,u,dv,q,end){const ty=u[q],co=u[q+1],I={};P.proto='icmp';
 /* ---- application decoders ---- */
 const SIPRE=/^(?:(INVITE|ACK|BYE|CANCEL|REGISTER|OPTIONS|PRACK|SUBSCRIBE|NOTIFY|PUBLISH|INFO|REFER|MESSAGE|UPDATE) (\S+) SIP\/2\.0|SIP\/2\.0 (\d{3}) ?([^\r\n]*))/;
 function app(C,P,u,dv,q,end){if(q>=end)return;const sp=P.sp,dp=P.dp;
+  if(P.proto==='udp'&&(sp===67||sp===68||dp===67||dp===68)&&end-q>=240&&dv.getUint32(q+236)===0x63825363){dhcpF(P,u,dv,q,end);return}
+  if(P.proto==='udp'&&(sp===546||sp===547||dp===546||dp===547)&&end-q>=4){const t=u[q];P.dhcp6={type:({1:'Solicit',2:'Advertise',3:'Request',4:'Confirm',5:'Renew',6:'Rebind',7:'Reply',8:'Release',9:'Decline',10:'Reconfigure',11:'Information-request',12:'Relay-forward',13:'Relay-reply'})[t]||'type '+t,xid:(u[q+1]<<16)|(u[q+2]<<8)|u[q+3]};return}
   if((sp===53||dp===53||sp===5353||dp===5353||sp===5355||dp===5355)){const o=P.proto==='tcp'?q+2:q;if(o+12<=end)dnsF(P,u,dv,o,end);return}
   if(u[q]>=65&&u[q]<=90&&end-q>=12){const head=latin(u,q,Math.min(end,q+24));if(/^(?:[A-Z]+ \S|SIP\/2\.0 )/.test(head)){const s=latin(u,q,Math.min(end,q+6000));if(SIPRE.test(s)){sipF(P,s);return}}}
   if(P.proto==='udp'&&end-q>=12&&(u[q]>>6)===2&&sp>=1024&&dp>=1024){const pt=u[q+1]&0x7f;if(pt<35||pt>=96){P.rtp={pt,mk:u[q+1]>>7,seq:dv.getUint16(q+2),ts:dv.getUint32(q+4),ssrc:dv.getUint32(q+8)}}}}
+const DHT={1:'Discover',2:'Offer',3:'Request',4:'Decline',5:'ACK',6:'NAK',7:'Release',8:'Inform'};
+function dhcpF(P,u,dv,q,end){const D={op:u[q],xid:dv.getUint32(q+4),secs:dv.getUint16(q+8),bcast:!!(dv.getUint16(q+10)&0x8000),ciaddr:ip4S(u,q+12),yiaddr:ip4S(u,q+16),siaddr:ip4S(u,q+20),giaddr:ip4S(u,q+24),chaddr:macS(u,q+28),type:''};
+  const ips=(o,l)=>{const a=[];for(let i=0;i+4<=l;i+=4)a.push(ip4S(u,o+i));return a};
+  for(let o=q+240;o<end;){const c=u[o];if(c===255)break;if(c===0){o++;continue}const l=u[o+1],v=o+2;if(v+l>end)break;
+    if(c===53)D.type=DHT[u[v]]||'type '+u[v];else if(c===50)D.req=ip4S(u,v);else if(c===54)D.sid=ip4S(u,v);else if(c===51)D.lease=dv.getUint32(v);else if(c===58)D.t1=dv.getUint32(v);
+    else if(c===1)D.mask=ip4S(u,v);else if(c===3)D.router=ips(v,l);else if(c===6)D.dns=ips(v,l);else if(c===15)D.domain=latin(u,v,v+l).replace(/\0+$/,'');else if(c===12)D.host=latin(u,v,v+l).replace(/\0+$/,'');
+    else if(c===60)D.vclass=latin(u,v,v+l);else if(c===56)D.msg=latin(u,v,v+l).replace(/\0+$/,'');else if(c===82)D.opt82=1;else if(c===66)D.tftp=latin(u,v,v+l).replace(/\0+$/,'');else if(c===150)D.tftp150=ips(v,l);
+    o=v+l}
+  if(!D.type)D.type=D.op===1?'BOOTP request':'BOOTP reply';P.dhcp=D}
 function dname(u,o,end,base){let s='',j=0,jumped=false,r=o;while(o<end&&j++<64){const l=u[o];if(l===0){o++;break}if((l&0xc0)===0xc0){if(!jumped)r=o+2;jumped=true;o=base+(((l&0x3f)<<8)|u[o+1]);continue}s+=(s?'.':'')+latin(u,o+1,Math.min(end,o+1+l));o+=l+1}
   return[s||'.',jumped?r:o]}
 function dnsF(P,u,dv,q,end){const id=dv.getUint16(q),fl=dv.getUint16(q+2),qd=dv.getUint16(q+4),an=dv.getUint16(q+6),resp=!!(fl&0x8000),rc=fl&15;let o=q+12,name='',qt='';
@@ -898,6 +909,8 @@ function sdpF(b){const S={ip:'',media:[],dir:'sendrecv'};let cur=null;
   return S}
 function sumLine(P){const a=ep(P.src||'?',P.sp),b=ep(P.dst||'?',P.dp);let s=`${P.ts} ${P.vlan!=null?'vlan '+P.vlan+' ':''}${P.v6?'IP6':'IP'} ${a} > ${b}: `;
   if(P.sip)s+=P.sip.first;
+  else if(P.dhcp)s+=`DHCP ${P.dhcp.type}, xid 0x${P.dhcp.xid.toString(16)}, client ${P.dhcp.chaddr}${P.dhcp.yiaddr!=='0.0.0.0'?', your IP '+P.dhcp.yiaddr:''}${P.dhcp.req?', requested '+P.dhcp.req:''}${P.dhcp.sid?', server '+P.dhcp.sid:''}`;
+  else if(P.dhcp6)s+=`DHCPv6 ${P.dhcp6.type}, xid 0x${P.dhcp6.xid.toString(16)}`;
   else if(P.dns)s+=`DNS ${P.dns.resp?'reply '+(P.dns.rc||'OK')+' '+P.dns.qt+' '+P.dns.q+(P.dns.an?' '+P.dns.an:''):'query '+P.dns.qt+' '+P.dns.q} (id ${P.dns.id})`;
   else if(P.proto==='tcp')s+=`Flags [${P.flags||'none'}], seq ${P.seq}${P.ack!=null?', ack '+P.ack:''}, win ${P.win}${P.mss?', options [mss '+P.mss+']':''}, length ${P.len}`;
   else if(P.rtp)s+=`RTP pt ${P.rtp.pt} seq ${P.rtp.seq} ssrc 0x${P.rtp.ssrc.toString(16)}`;
@@ -968,15 +981,57 @@ function stream(dir,pk,mFrom,mTo,note){const S=rtpStreams(pk)[0]||{n:0,loss:0,pt
 function rtpStreams(pk){const M=new Map();for(const p of pk){if(!p.rtp)continue;const k=p.rtp.ssrc+'|'+p.src+':'+p.sp+'>'+p.dst+':'+p.dp;let s=M.get(k);if(!s){s={ssrc:p.rtp.ssrc,src:ep(p.src,p.sp),dst:ep(p.dst,p.dp),n:0,pt:p.rtp.pt,min:p.rtp.seq,ext:p.rtp.seq,last:p.rtp.seq,first:p.t,end:p.t,cyc:0};M.set(k,s)}
     s.n++;s.end=p.t;const q=p.rtp.seq;if(q<s.last&&s.last-q>30000)s.cyc+=65536;const e=s.cyc+q;if(e>s.ext)s.ext=e;s.last=q}
   return[...M.values()].map(s=>({...s,loss:Math.max(0,s.ext-s.min+1-s.n),dur:s.end-s.first}))}
+/* ================= DHCP ================= */
+const ttl=s=>s==null?'':s>=86400&&s%3600===0?(s/86400).toFixed(s%86400?1:0)+' d':s>=3600?(s/3600).toFixed(s%3600?1:0)+' h':s>=60?Math.round(s/60)+' min':s+' s';
+function dhcpAnalyse(C){const T=new Map();
+  /* one session per client: a Discover (or a lone Request / Inform / Decline / Release) opens it; answers within 60 s join it, even with a new transaction ID */
+  const open={},S=[];
+  for(const P of C.pk){if(!P.dhcp)continue;const D=P.dhcp,mac=D.chaddr;let x=open[mac];
+    const starts=D.type==='Discover'&&!(x&&x.msgs.every(p=>p.dhcp.type==='Discover'))||D.type==='Inform'||D.type==='Release'||(D.type==='Request'&&x&&x.msgs.some(p=>/ACK|NAK/.test(p.dhcp.type)));
+    if(!x||starts||P.t-x.last>60){x={xid:D.xid.toString(16),xids:new Set(),msgs:[],mac,first:P.t,last:P.t,detail:''};open[mac]=x;S.push(x)}
+    x.msgs.push(P);x.last=P.t;x.xids.add(D.xid.toString(16))}
+  const out=[];
+  for(const x of S){const M=x.msgs,ty=t=>M.filter(p=>p.dhcp.type===t),dis=ty('Discover'),off=ty('Offer'),req=ty('Request'),ack=ty('ACK'),nak=ty('NAK'),dec=ty('Decline'),inf=ty('Inform'),rel=ty('Release'),F=[];x.F=F;
+    const srv=P=>P.dhcp.sid||P.src,servers=[...new Set(off.map(srv))],relay=[...new Set(M.map(p=>p.dhcp.giaddr).filter(g=>g!=='0.0.0.0'))],who=`${x.mac}${macRole(x.mac)?' ('+macRole(x.mac)+')':''}`;
+    x.seq=M.map(p=>p.dhcp.type).filter((t,i,a)=>t!==a[i-1]).join(' → ');x.relay=relay;x.servers=servers;x.who=who;
+    const A=ack[ack.length-1];
+    if(A){const D=A.dhcp,o=off.find(p=>p.dhcp.yiaddr===D.yiaddr),opt=k=>D[k]||(o&&o.dhcp[k]);x.ip=D.yiaddr!=='0.0.0.0'?D.yiaddr:(D.ciaddr!=='0.0.0.0'?D.ciaddr:'');x.server=srv(A);x.sev=0;
+      const renew=!dis.length&&req.some(p=>p.dhcp.ciaddr!=='0.0.0.0');x.kind=inf.length?'Inform':renew?'Renewal':'New lease';
+      x.res=inf.length?`Options from ${x.server}`:`${renew?'Renewed':'Got'} ${x.ip}${opt('mask')?' / '+opt('mask'):''}`;
+      x.detail=[opt('lease')!=null?'lease '+ttl(opt('lease')):'',opt('router')?'gateway '+opt('router').join(', '):'',opt('dns')?'DNS '+opt('dns').join(', '):'',opt('domain')?'domain '+opt('domain'):''].filter(Boolean).join(' · ');
+      if(!opt('router')&&!inf.length)F.push(['amber',`No default gateway (option 3) in the DHCP answer for ${x.ip}`,'The client gets an address but cannot leave its subnet. Add the router option to the DHCP scope.',[A.line],'High']);
+      if(!opt('dns')&&!inf.length)F.push(['blue',`No DNS server (option 6) in the DHCP answer`,'The client has no DNS server unless it is set by hand: names will not resolve.',[A.line],'Medium']);
+      if(opt('lease')!=null&&opt('lease')<600)F.push(['blue',`Very short lease: ${ttl(opt('lease'))}`,'Clients renew very often; fine for guest networks, unusual elsewhere.',[A.line],'Medium'])}
+    else if(nak.length){const N=nak[nak.length-1];x.sev=3;x.server=srv(N);x.res=`Refused (NAK) by ${x.server}`;x.kind='NAK';const rq=req[req.length-1];
+      F.push(['red',`DHCP server ${x.server} refused the address ${rq&&rq.dhcp.req||rq&&rq.dhcp.ciaddr||''} (NAK)`,['The client asked for an address that this server will not give: usually it moved to another VLAN / subnet, the scope changed, or two servers disagree.',...(N.dhcp.msg?['Server message: '+N.dhcp.msg]:[]),'The client should start again with a Discover. If NAKs repeat, check which scope / VLAN the port is in and for a second DHCP server.'],[N.line],'High'])}
+    else if(dec.length){x.sev=3;x.kind='Decline';x.res=`Client declined ${dec[0].dhcp.req||''}`;
+      F.push(['red',`Client ${who} declined ${dec[0].dhcp.req||'the offered address'}: IP conflict`,['The client found the address already in use (it answered ARP). Something has that IP statically or a stale lease exists.','Find the device with that IP (ARP table / switch MAC table) and exclude static addresses from the DHCP scope.'],[dec[0].line],'High'])}
+    else if(req.length){x.sev=3;x.kind='No ACK';x.res=`Request not answered (${req.length}×)`;
+      F.push(['red',`DHCP Request from ${who} got no ACK or NAK`,['The server offered (or the client is renewing) but never confirmed.','Check the path back from the server / relay, and the server logs for this client.'],[req[0].line],'High'])}
+    else if(off.length){x.sev=2;x.kind='Offer only';x.server=servers.join(', ');x.ip=off[0].dhcp.yiaddr;x.res=`Offered ${x.ip}, client never requested it`;
+      F.push(['amber',`${x.server} offered ${x.ip} but the client did not request it`,['The Offer may not reach the client (broadcast flag, DHCP snooping, VLAN), or the client took an offer from another server, or the capture ended too early.'],[off[0].line],'Medium'])}
+    else if(dis.length){x.sev=3;x.kind='No offer';x.res=`No offer (${dis.length} Discover${dis.length>1?'s':''})`;
+      F.push(['red',`DHCP Discover from ${who} sent ${dis.length} time${dis.length>1?'s':''}, no server answered`,[relay.length?`Relayed by ${relay.join(', ')}: the relay forwards it, but no Offer comes back. Check the relay → server path (UDP 67), the server, and the scope for that subnet.`:'No DHCP server on this VLAN answered, and no relay forwarded it. On the gateway, check the DHCP relay (ip helper-address / dhcp-relay) for this VLAN.','Other causes: scope full, DHCP snooping dropping it (untrusted uplink), or a firewall blocking UDP 67/68.'],[dis[0].line],'High'])}
+    else{x.sev=0;x.kind=rel.length?'Release':M[0].dhcp.type;x.res=rel.length?`Released ${rel[0].dhcp.ciaddr}`:M[0].dhcp.type}
+    if(servers.length>1)F.push(['amber',`${servers.length} DHCP servers answered: ${servers.join(', ')}`,'Only one server should answer per subnet (or two split-scope servers you know about). An unexpected one is a rogue DHCP server: find it by its IP / MAC and block it with DHCP snooping.',off.slice(0,2).map(p=>p.line),'High']);
+    if(dis.length&&off.length){const d=off[0].t-dis[0].t;if(d>1)F.push(['blue',`Offer took ${d.toFixed(1)} s`,'Slow answers: the server or relay is busy, or the server pings the address before offering (conflict detection).',[],'Medium'])}
+    for(const f of F)x.sev=Math.max(x.sev,f[0]==='red'?3:f[0]==='amber'?2:0);
+    out.push(x)}
+  return out.sort((a,b)=>a.first-b.first)}
+/* background (broadcast / multicast) traffic: no reply is expected */
+const BGP={67:'DHCP',68:'DHCP',546:'DHCPv6',547:'DHCPv6',137:'NetBIOS name',138:'NetBIOS datagram',1900:'SSDP',5353:'mDNS',5355:'LLMNR',3702:'WS-Discovery',520:'RIP',161:'SNMP',162:'SNMP trap',514:'Syslog',123:'NTP'};
+const isMc=ip=>ip==='255.255.255.255'||/^(22[4-9]|23\d)\./.test(ip||'')||/^ff[0-9a-f]{2}:/i.test(ip||'');
+const isBg=p=>!!(p.dhcp||p.dhcp6||(p.proto==='udp'||p.proto==='igmp'||p.proto==='icmp'||p.proto==='ospf'||p.proto==='vrrp'||p.proto==='pim')&&isMc(p.dst));
+function bgSummary(pk){const M={};for(const p of pk){const k=p.dhcp?'DHCP':p.dhcp6?'DHCPv6':p.proto==='udp'?(BGP[p.dp]||BGP[p.sp]||`UDP ${p.dp} to ${p.dst}`):(p.proto||'ip').toUpperCase()+(p.dst?' to '+p.dst:'');M[k]=(M[k]||0)+1}return Object.entries(M).sort((a,b)=>b[1]-a[1])}
 /* ================= DNS table ================= */
 function dnsTable(C){const M=new Map();
-  for(const P of C.pk){if(!P.dns)continue;const k=(P.dns.resp?P.dst+':'+P.dp:P.src+':'+P.sp)+'|'+P.dns.id;let x=M.get(k);
+  for(const P of C.pk){if(!P.dns||P.sp===5353||P.dp===5353||P.sp===5355||P.dp===5355)continue;const k=(P.dns.resp?P.dst+':'+P.dp:P.src+':'+P.sp)+'|'+P.dns.id;let x=M.get(k);
     if(!x){x={q:'',qt:'',cli:'',srv:'',n:0,t:P.t,resp:null};M.set(k,x)}
     if(!P.dns.resp){x.n++;x.q=x.q||P.dns.q;x.qt=x.qt||P.dns.qt;x.cli=P.src;x.srv=P.dst;x.t=Math.min(x.t,P.t)}else{x.resp=P;x.q=x.q||P.dns.q;x.qt=x.qt||P.dns.qt;x.srv=x.srv||P.src;x.cli=x.cli||P.dst}}
   return[...M.values()].sort((a,b)=>a.t-b.t)}
 /* ================= UI ================= */
 const PORTN=(()=>{const r={};for(const[k,v]of Object.entries(PNAME))if(!r[v])r[v]=k;Object.assign(r,{53:'DNS',443:'HTTPS',80:'HTTP',445:'SMB',139:'NetBIOS',5060:'SIP',5061:'SIP-TLS',3389:'RDP',22:'SSH',389:'LDAP',636:'LDAPS',88:'Kerberos',123:'NTP',161:'SNMP',500:'IKE',4500:'IPsec NAT-T',1433:'MSSQL',3306:'MySQL',25:'SMTP',587:'SMTP',993:'IMAPS',8080:'HTTP-alt',8443:'HTTPS-alt',67:'DHCP',68:'DHCP',514:'Syslog',1812:'RADIUS',49:'TACACS+'});return r})();
-let CAP=null,AN=null,SIPA=null,DNST=null,LADF=0,SIPF=0,TAB='ov';
+let CAP=null,AN=null,SIPA=null,DNST=null,DHCPA=[],BG=[],TOP=null,LADF=0,SIPF=0,DHF=0,TAB='ov';
 const sc={3:'red',2:'amber',1:'blue',0:'green'};
 function appOf(f){const n=PORTN[f.sp];if(n)return String(n).toUpperCase()===n?n:n.toUpperCase();if(f.pk&&f.pk.some(p=>p.sip))return 'SIP';if(f.pk&&f.pk.some(p=>p.rtp))return 'RTP';return ''}
 function runFile(buf,name){const t0=performance.now();let C;
@@ -985,21 +1040,25 @@ function runFile(buf,name){const t0=performance.now();let C;
   C.ms=performance.now()-t0;show(C)}
 function runText(t){const C=parseCap(t);C.file='pasted text';show(C)}
 function show(C){CAP=C;if(!C.pk.length){$('res').innerHTML=`<div class="verdict warn"><p>No IP or ARP packets found${C.n?` in ${C.n} frames`:''}.${Object.keys(C.l2||{}).length?' Seen: '+esc(Object.entries(C.l2).map(([k,v])=>k+' ×'+v).join(', ')):''}</p></div>`;$('st').textContent='';return}
-  AN=analyseCap(C);SIPA=sipAnalyse(C);DNST=dnsTable(C);LADF=AN&&AN.worst?Math.max(0,AN.flows.indexOf(AN.worst)):0;SIPF=Math.max(0,SIPA.calls.findIndex(c=>c.sev===3));
+  const bg=C.pk.filter(isBg),M={...C,pk:C.pk.filter(p=>!isBg(p))};BG=bgSummary(bg);
+  AN=analyseCap(M)||{C:M,flows:[],F:[],v:'',lvl:'ok',loc:null,MAC:new Map(),S:{},span:0,worst:null};
+  if(!AN.span&&C.pk.length>1)AN.span=C.pk[C.pk.length-1].t-C.pk[0].t;
+  SIPA=sipAnalyse(C);DNST=dnsTable(C);DHCPA=dhcpAnalyse(C);DHF=Math.max(0,DHCPA.findIndex(x=>x.sev>=2));TOP=overall();LADF=AN&&AN.worst?Math.max(0,AN.flows.indexOf(AN.worst)):0;SIPF=Math.max(0,SIPA.calls.findIndex(c=>c.sev===3));
   const ls=[...(C.links||[])].map(l=>LINK[l]||'link '+l).join(', ');
   $('st').innerHTML=`<b>${esc(C.file||'')}</b> · ${C.pk.length.toLocaleString()} packets${C.n&&C.n!==C.pk.length?` (of ${C.n.toLocaleString()} frames)`:''}${ls?' · '+esc(ls):''}${C.ms?` · read in ${C.ms<1000?Math.round(C.ms)+' ms':(C.ms/1000).toFixed(1)+' s'}`:''}${C.trunc?` · <span style="color:var(--amber)">first ${MAXPK.toLocaleString()} packets only</span>`:''}`;
-  setTimeout(()=>$('st').scrollIntoView({behavior:'smooth',block:'start'}),50);TAB=SIPA.calls.length&&SIPA.calls.some(c=>c.sev===3)&&!(AN.worst&&!(AN.worst.pk||[]).some(p=>p.sip||p.rtp))?'sip':'ov';render()}
-function tabsHTML(){const T=[['ov','Overview'],['conv',`Conversations (${AN.flows.length})`],...(SIPA.calls.length?[['sip',`SIP calls (${SIPA.calls.length})`]]:[]),...(DNST.length?[['dns',`DNS (${DNST.length})`]]:[]),['hosts','Hosts'],['pk',`Packets (${CAP.pk.length})`]];
+  setTimeout(()=>$('st').scrollIntoView({behavior:'smooth',block:'start'}),50);TAB='ov';render()}
+function tabsHTML(){const T=[['ov','Overview'],['conv',`Conversations (${AN.flows.length})`],...(SIPA.calls.length?[['sip',`SIP calls (${SIPA.calls.length})`]]:[]),...(DHCPA.length?[['dhcp',`DHCP (${DHCPA.length})`]]:[]),...(DNST.length?[['dns',`DNS (${DNST.length})`]]:[]),['hosts','Hosts'],['pk',`Packets (${CAP.pk.length})`]];
   return `<div class="ttabs" role="tablist" style="margin-top:18px">${T.map(([k,l])=>`<button class="ttab" role="tab" data-tab="${k}" aria-selected="${TAB===k}">${esc(l)}</button>`).join('')}</div>`}
 function render(){const A=AN,C=CAP;let h=tabsHTML();
-  if(TAB==='ov'){h+=`<div class="verdict ${A.lvl==='bad'?'bad':A.lvl==='warn'?'warn':''}"><p>${A.v}</p><button class="cpy" id="cpysum">Copy summary</button></div>`;if(A.loc)h+=locHTML(A.loc);
-    h+=`<div class="stats"><div class="stat"><b>${C.pk.length.toLocaleString()}</b><span>Packets</span></div><div class="stat"><b>${A.flows.length}</b><span>Conversations</span></div><div class="stat"><b>${A.span?fmtDur(A.span):'—'}</b><span>Time covered</span></div><div class="stat"><b>${SIPA.calls.length||DNST.length||'—'}</b><span>${SIPA.calls.length?'SIP dialogs':'DNS lookups'}</span></div></div>`;
-    const F=[...A.F];if(SIPA.calls.length){const bad=SIPA.calls.filter(c=>c.sev===3);F.unshift([bad.length?'red':'green',bad.length?`${bad.length} of ${SIPA.calls.length} SIP dialog${SIPA.calls.length>1?'s':''} failed or have a media problem`:`${SIPA.calls.length} SIP dialog${SIPA.calls.length>1?'s':''}, none failed`,bad.length?bad.slice(0,4).map(c=>`${c.kind} ${c.from} → ${c.to}: ${c.res}`):'Open the SIP calls tab for the ladder and media streams.',[],'High'])}
-    h+=`<div class="grid"><div class="card"><h2>What it means and what to do</h2><div style="margin-top:8px">${findingsHTML(F)||'<p class="note">Nothing flagged.</p>'}</div></div><div>${convTable(A.flows.slice(0,12),true)}</div></div>`;
-    h+=ladderCard(A,LADF)}
+  if(TAB==='ov'){const T=TOP;h+=`<div class="verdict ${T.sev>=3?'bad':T.sev===2?'warn':''}"><p>${T.v}${T.more?` <small class="note">+ ${T.more} more issue${T.more>1?'s':''} below</small>`:''}</p><button class="cpy" id="cpysum">Copy summary</button></div>`;if(T.loc)h+=locHTML(T.loc);
+    h+=`<div class="stats"><div class="stat"><b>${C.pk.length.toLocaleString()}</b><span>Packets</span></div><div class="stat"><b>${A.flows.length}</b><span>Conversations</span></div><div class="stat"><b>${A.span?fmtDur(A.span):'—'}</b><span>Time covered</span></div><div class="stat"><b>${SIPA.calls.length||DHCPA.length||DNST.length||'—'}</b><span>${SIPA.calls.length?'SIP dialogs':DHCPA.length?'DHCP exchanges':'DNS lookups'}</span></div></div>`+storyHTML();
+    const F=[...DHCPA.flatMap(x=>x.F),...A.F.filter(f=>!/working both ways/.test(f[1])||A.flows.length)];if(SIPA.calls.length){const bad=SIPA.calls.filter(c=>c.sev===3);F.unshift([bad.length?'red':'green',bad.length?`${bad.length} of ${SIPA.calls.length} SIP dialog${SIPA.calls.length>1?'s':''} failed or have a media problem`:`${SIPA.calls.length} SIP dialog${SIPA.calls.length>1?'s':''}, none failed`,bad.length?bad.slice(0,4).map(c=>`${c.kind} ${c.from} → ${c.to}: ${c.res}`):'Open the SIP calls tab for the ladder and media streams.',[],'High'])}
+    h+=`<div class="grid"><div class="card"><h2>What it means and what to do</h2><div style="margin-top:8px">${findingsHTML(F)||'<p class="note">Nothing flagged.</p>'}</div></div><div>${A.flows.length?convTable(A.flows.slice(0,12),true):DHCPA.length?dhcpList():''}</div></div>`;
+    if(A.flows.length)h+=ladderCard(A,LADF);else if(DHCPA.length)h+=dhcpLadder(DHCPA[DHF])}
   else if(TAB==='conv')h+=`<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="flex:1">Conversations</h2><input id="cflt" placeholder="Filter: IP, port, SIP, result…" style="max-width:280px" value="${esc(window.CFLT||'')}"></div>${convTable(A.flows,false)}</div>${ladderCard(A,LADF)}`;
   else if(TAB==='sip')h+=sipHTML();
   else if(TAB==='dns')h+=dnsHTML();
+  else if(TAB==='dhcp')h+=dhcpHTML();
   else if(TAB==='hosts')h+=hostsHTML();
   else if(TAB==='pk')h+=`<div class="card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="flex:1">Timeline</h2><div class="ttabs" style="margin:0" role="tablist"><button class="ttab tlv" data-v="key" aria-selected="true">Key packets</button><button class="ttab tlv" data-v="all" aria-selected="false">All packets</button></div></div><div class="tl" id="tlall" hidden style="max-height:70vh">${timelineHTML(C)}</div><div class="tl" id="tlkey" style="max-height:70vh">${timelineHTML({pk:C.pk.filter(p=>p.proto==='arp'||p.proto==='icmp'||p.dns||p.sip||(p.proto==='tcp'&&/[SRF]/.test(p.flags||'')))})}</div></div>`;
   $('res').innerHTML=h;applyFilter()}
@@ -1017,27 +1076,58 @@ function sipHTML(){const S=SIPA;if(!S.calls.length)return '<p class="note">No SI
   h+=`</div></div>`+sipLadder(c);
   if(S.streams.length)h+=`<div class="card" style="margin-top:14px"><h2>All RTP streams</h2><div class="scroll" style="margin-top:8px"><table class="stack"><thead><tr><th>From → to</th><th>SSRC</th><th>Packets</th><th>Lost</th><th>Duration</th><th>PT</th></tr></thead><tbody>${S.streams.map(s=>`<tr><td><code>${esc(s.src)}</code> → <code>${esc(s.dst)}</code></td><td><code>0x${s.ssrc.toString(16)}</code></td><td>${s.n}</td><td style="color:var(--${s.loss?'amber':'ink'})">${s.loss}</td><td>${fmtDur(s.dur)}</td><td>${s.pt}</td></tr>`).join('')}</tbody></table></div></div>`;
   return h}
-function sipLadder(c){const M=c.msgs.slice(0,60);if(!M.length)return '';const cols=[];for(const p of M){for(const e of[ep(p.src,p.sp),ep(p.dst,p.dp)])if(!cols.includes(e))cols.push(e)}
-  const N=Math.min(cols.length,5),W=820,x0=170,x1=W-110,X=i=>N<2?x0:x0+(x1-x0)*i/(N-1),rh=34,top=60,H=top+M.length*rh+16,t0=M[0].t;
-  const ci=e=>{const i=cols.indexOf(e);return i<N?i:N-1};
-  let g=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="SIP ladder" style="width:100%;height:auto;display:block;font-family:var(--sans)"><defs><marker id="sah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>`;
-  for(let i=0;i<N;i++){const e=i===N-1&&cols.length>N?'others':cols[i];g+=`<line x1="${X(i)}" y1="${top-12}" x2="${X(i)}" y2="${H-6}" stroke="var(--line)" stroke-width="2"/><text x="${X(i)}" y="22" text-anchor="middle" font-size="${N>3?11:12.5}" font-weight="600" fill="var(--ink)" font-family="var(--mono)">${esc(e)}</text>`}
-  M.forEach((p,i)=>{const y=top+i*rh,a=X(ci(ep(p.src,p.sp))),b=X(ci(ep(p.dst,p.dp))),S=p.sip,k=S.code,col=k>=300&&!(k===401||k===407)?'red':k>=200?'green':k===401||k===407?'amber':k?'blue':'slate',lab=(S.method||`${k} ${S.reason}`)+(S.sdp?' (SDP)':'');
-    g+=`<text x="10" y="${y+14}" font-size="11.5" fill="var(--mute)" font-family="var(--mono)">${(p.t-t0).toFixed(3)} s</text>`;
-    if(a===b)g+=`<path d="M${a} ${y+4} h40 v14 h-36" fill="none" stroke="var(--${col})" stroke-width="2" marker-end="url(#sah)"/><text x="${a+46}" y="${y+16}" font-size="12" font-weight="600" fill="var(--${col==='slate'?'ink':col})">${esc(lab)}</text>`;
-    else g+=`<line x1="${a}" y1="${y+4}" x2="${b}" y2="${y+18}" stroke="var(--${col})" stroke-width="2" marker-end="url(#sah)"/><text x="${(a+b)/2}" y="${y+4}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--${col==='slate'?'ink':col})">${esc(lab)}</text>`});
-  return `<div class="card" style="margin-top:14px"><h2>Call flow</h2><p class="note" style="margin:4px 0 8px">Green = success, blue = progress, amber = auth challenge, red = failure.${c.msgs.length>60?' First 60 messages.':''}</p><div class="scroll">${g}</svg></div></div>`}
+function sipLadder(c){return genLadder('Call flow','Green = success, blue = progress, amber = auth challenge, red = failure.'+(c.msgs.length>60?' First 60 messages.':''),c.msgs,p=>[ep(p.src,p.sp),ep(p.dst,p.dp)],p=>(p.sip.method||`${p.sip.code} ${p.sip.reason}`)+(p.sip.sdp?' (SDP)':''),p=>{const k=p.sip.code;return k>=300&&!(k===401||k===407)?'red':k>=200?'green':k===401||k===407?'amber':k?'blue':'slate'})}
 /* DNS + hosts */
 function dnsHTML(){const D=DNST;return `<div class="card"><h2>DNS lookups</h2><div class="scroll" style="margin-top:8px;max-height:70vh"><table class="stack"><thead><tr><th>Time</th><th>Name</th><th>Type</th><th>Client → server</th><th>Result</th><th>Took</th></tr></thead><tbody>${D.map(x=>{const r=x.resp,rc=r?r.dns.rc:'',res=!r?`No reply${x.n>1?' ('+x.n+' tries)':''}`:rc?rc:(r.dns.an||(r.dns.anc?'OK':'No data (empty answer)'));const c=!r||rc==='ServFail'||rc==='Refused'?'red':rc==='NXDomain'||(!r.dns.anc&&!rc)?'amber':'green';
     return `<tr><td><code>${esc(fmtTs(x.t).slice(0,12))}</code></td><td>${esc(x.q)}</td><td>${esc(x.qt)}</td><td><code>${esc(x.cli)}</code> → <code>${esc(x.srv)}</code></td><td style="color:var(--${c})">${esc(res)}</td><td>${r?fmtDur(r.t-x.t):'—'}</td></tr>`}).join('')}</tbody></table></div></div>`}
 function hostsHTML(){const M=new Map();for(const p of CAP.pk){for(const[ip,mac,o]of[[p.src,p.smac,'s'],[p.dst,p.dmac,'d']]){if(!ip||p.proto==='arp')continue;let x=M.get(ip);if(!x){x={ip,n:0,b:0,macs:new Set(),ttl:new Set(),ports:new Set()};M.set(ip,x)}x.n++;x.b+=p.flen||0;if(o==='s'&&mac)x.macs.add(mac);if(o==='s'&&p.ttl)x.ttl.add(p.ttl);if(o==='d'&&p.dp&&p.dp<49152&&(p.proto==='udp'||(p.flags||'').startsWith('S')&&!(p.flags||'').includes('.')))x.ports.add(p.dp)}}
   const L=[...M.values()].sort((a,b)=>b.n-a.n).slice(0,200);
   let h=`<div class="card"><h2>Hosts</h2><div class="scroll" style="margin-top:8px;max-height:60vh"><table class="stack"><thead><tr><th>IP</th><th>Packets</th><th>Bytes</th><th>MAC / vendor (as sender)</th><th>TTL seen</th><th>Contacted on</th></tr></thead><tbody>${L.map(x=>`<tr><td><code>${esc(x.ip)}</code>${priv(x.ip)?' <span class="badge">private</span>':''}</td><td>${x.n}</td><td>${fmtB(x.b)}</td><td>${[...x.macs].slice(0,2).map(m=>`<code>${esc(m)}</code> <small class="note">${esc(macRole(m))}</small>`).join('<br>')||'—'}</td><td>${[...x.ttl].slice(0,4).join(', ')||'—'}</td><td>${[...x.ports].slice(0,8).map(p=>p+(PORTN[p]?' '+PORTN[p]:'')).join(', ')||'—'}</td></tr>`).join('')}</tbody></table></div><p class="note" style="margin:8px 0 0">TTL hints: 64 Linux / macOS / most network gear, 128 Windows, 255 Cisco / many routers (minus the hops on the way).</p></div>`;
+  if(BG.length)h+=`<div class="card" style="margin-top:14px"><h2>Broadcast and multicast</h2><p class="note" style="margin:4px 0 8px">No reply is expected, so these are left out of the conversation checks.</p><p style="margin:0">${BG.map(([k,v])=>`<span class="badge">${esc(k)} ×${v}</span>`).join(' ')}</p></div>`;
   const l2=Object.entries(CAP.l2||{}),ipo=Object.entries(CAP.ipo||{});if(l2.length||ipo.length)h+=`<div class="card" style="margin-top:14px"><h2>Protocols seen</h2><p style="margin:8px 0 0">${ipo.map(([k,v])=>`<span class="badge">${esc(String(k).toUpperCase())} ×${v}</span>`).join(' ')} ${l2.map(([k,v])=>`<span class="badge">${esc(k)} ×${v}</span>`).join(' ')}</p></div>`;
   return h}
+/* overall verdict across every module */
+function overall(){const I=[],A=AN;
+  if(A.worst||A.lvl==='bad')I.push({sev:3,v:A.v,loc:A.loc});else if(A.lvl==='warn'&&A.flows.length)I.push({sev:2,v:A.v,loc:A.loc});
+  for(const x of DHCPA)if(x.sev>=2){const w=x.F.find(f=>/servers answered/.test(f[1]))||x.F.find(f=>f[0]==='red')||x.F.find(f=>f[0]==='amber');const extra=w&&!/^(DHCP Discover|DHCP server .* refused|Client .* declined|DHCP Request)/.test(w[1])?w[1]:'';I.push({sev:x.sev,v:`<b>DHCP for ${esc(x.mac)}</b>: ${esc(x.res)}${extra?' — <b>'+esc(extra)+'</b>':''}.`,loc:extra?{where:/servers answered/.test(extra)?'Same VLAN: a second DHCP server':'DHCP scope on '+(x.server||'the server'),whose:'DHCP server / scope',what:extra.length>48?extra.slice(0,46)+'…':extra,conf:'High',sev:x.sev>=3?'red':'amber'}:{where:x.kind==='No offer'?(x.relay.length?'Relay '+x.relay.join(', ')+' → DHCP server':'This VLAN / DHCP relay'):x.kind==='Decline'?'Local subnet (IP conflict)':'DHCP server '+(x.server||''),whose:x.kind==='No offer'?'Gateway / DHCP server':'DHCP server / scope',what:'DHCP '+x.kind,conf:'High',sev:x.sev>=3?'red':'amber'}})}
+  for(const c of SIPA.calls)if(c.sev>=3)I.push({sev:3,v:`<b>SIP ${esc(c.kind)} ${esc(c.from)} → ${esc(c.to)}</b>: ${esc(c.res)}.`,loc:{where:/one-way/.test(c.res)?'Media path (RTP)':/No response/.test(c.res)?'Path to '+c.callee:'Far end '+c.callee,whose:/one-way|No ACK/.test(c.res)?'NAT / firewall on the path':'SIP server / carrier',what:c.res,conf:'High',sev:'red'}});
+  for(const d of DNST)if(!d.resp||/ServFail|Refused/.test(d.resp.dns.rc))I.push({sev:2,v:`<b>DNS ${esc(d.qt)} ${esc(d.q)}</b>: ${d.resp?esc(d.resp.dns.rc)+' from '+esc(d.srv):'no reply from '+esc(d.srv)}.`,loc:null});
+  I.sort((a,b)=>b.sev-a.sev);
+  if(I.length)return{...I[0],more:I.length-1};
+  const v=A.flows.length?A.v:DHCPA.length?`<b>No problems found.</b> ${esc(DHCPA.map(x=>x.res).slice(0,2).join('; '))}.`:CAP.pk.length?'<b>No problems found</b> in this capture.':'';
+  return{sev:0,v,loc:null,more:0}}
+/* plain-English description of the capture */
+function storyHTML(){const C=CAP,L=[],tcp=AN.flows.filter(f=>f.proto==='tcp'),udp=AN.flows.filter(f=>f.proto==='udp'),bad=f=>f.sev>=2;
+  const v6=C.pk.some(p=>p.v6),v4=C.pk.some(p=>p.src&&!p.v6&&p.proto!=='arp'),hosts=new Set(C.pk.flatMap(p=>[p.src,p.dst]).filter(ip=>ip&&ip!=='0.0.0.0'&&!isMc(ip)));
+  L.push(`${C.pk.length.toLocaleString()} packets over ${fmtDur(AN.span||0)} between ${hosts.size||new Set(C.pk.map(p=>p.smac).filter(Boolean)).size} ${hosts.size?'address'+(hosts.size===1?'':'es'):'device'+(new Set(C.pk.map(p=>p.smac).filter(Boolean)).size===1?'':'s')+' (no IP address yet)'}${v4&&v6?' (IPv4 and IPv6)':v6?' (IPv6)':''}${C.pk.some(p=>p.vlan!=null)?', VLAN '+[...new Set(C.pk.filter(p=>p.vlan!=null).map(p=>p.vlan))].slice(0,5).join(', '):''}.`);
+  for(const x of DHCPA.slice(0,4))L.push(`DHCP (${x.seq}): client ${x.who} — ${x.res}${x.server&&!/by|from/.test(x.res)?' from '+x.server:''}${x.detail?' ('+x.detail+')':''}${x.relay.length?', via relay '+x.relay.join(', '):''}.`);
+  if(DHCPA.length>4)L.push(`…and ${DHCPA.length-4} more DHCP exchanges.`);
+  const top=(fl)=>{const m={};for(const f of fl){const k=appOf(f)||(f.proto.toUpperCase()+' '+f.sp);m[k]=(m[k]||0)+1}return Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k,n])=>`${k}${n>1?' ×'+n:''}`).join(', ')};
+  if(tcp.length)L.push(`TCP: ${tcp.length} connection${tcp.length>1?'s':''} (${top(tcp)}), ${tcp.filter(bad).length?tcp.filter(bad).length+' with a problem':'all fine'}.`);
+  if(udp.length)L.push(`UDP: ${udp.length} conversation${udp.length>1?'s':''} (${top(udp)}), ${udp.filter(bad).length?udp.filter(bad).length+' one-way or unanswered':'all two-way'}.`);
+  if(DNST.length){const f=DNST.filter(d=>!d.resp||d.resp.dns.rc);L.push(`DNS: ${DNST.length} lookup${DNST.length>1?'s':''}${f.length?`, ${f.length} failed (${f.slice(0,3).map(d=>d.q+' '+(d.resp?d.resp.dns.rc:'no reply')).join(', ')})`:', all answered'}.`)}
+  if(SIPA.calls.length){const inv=SIPA.calls.filter(c=>c.kind==='INVITE');L.push(`SIP: ${inv.length} call${inv.length!==1?'s':''}${SIPA.calls.length>inv.length?` and ${SIPA.calls.length-inv.length} other dialog${SIPA.calls.length-inv.length>1?'s':''}`:''}; ${SIPA.calls.filter(c=>c.sev>=3).length||'none'} failed or with a media problem.`)}
+  const arp=C.pk.filter(p=>p.proto==='arp');if(arp.length)L.push(`ARP / neighbour discovery: ${arp.length} packet${arp.length>1?'s':''}.`);
+  if(BG.length)L.push(`Broadcast / multicast (no reply expected): ${BG.slice(0,6).map(([k,n])=>k+' ×'+n).join(', ')}.`);
+  if(C.snapped)L.push(`${C.snapped} packet${C.snapped>1?'s were':' was'} cut short by the capture snap length; payload checks may be incomplete.`);
+  return `<div class="card" style="margin-top:14px"><h2>What's in this capture</h2><ul style="margin:8px 0 0;padding-left:20px;line-height:1.6">${L.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`}
+/* generic ladder (SIP, DHCP) */
+function genLadder(title,note,M,nm,lab,col){M=M.slice(0,60);if(!M.length)return '';const cols=[];for(const p of M)for(const e of nm(p))if(!cols.includes(e))cols.push(e);
+  const N=Math.min(cols.length,5),W=820,x0=170,x1=W-110,X=i=>N<2?x0:x0+(x1-x0)*i/(N-1),rh=34,top=60,H=top+M.length*rh+16,t0=M[0].t,ci=e=>{const i=cols.indexOf(e);return i<N?i:N-1};
+  let g=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}" style="width:100%;height:auto;display:block;font-family:var(--sans)"><defs><marker id="gah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>`;
+  for(let i=0;i<N;i++){const e=i===N-1&&cols.length>N?'others':cols[i];g+=`<line x1="${X(i)}" y1="${top-12}" x2="${X(i)}" y2="${H-6}" stroke="var(--line)" stroke-width="2"/><text x="${X(i)}" y="22" text-anchor="middle" font-size="${N>3?11:12.5}" font-weight="600" fill="var(--ink)" font-family="var(--mono)">${esc(e)}</text>`}
+  M.forEach((p,i)=>{const y=top+i*rh,[f,t]=nm(p),a=X(ci(f)),b=X(ci(t)),c=col(p),l=lab(p);
+    g+=`<text x="10" y="${y+14}" font-size="11.5" fill="var(--mute)" font-family="var(--mono)">${(p.t-t0).toFixed(3)} s</text>`;
+    g+=a===b?`<path d="M${a} ${y+4} h40 v14 h-36" fill="none" stroke="var(--${c})" stroke-width="2" marker-end="url(#gah)"/><text x="${a+46}" y="${y+16}" font-size="12" font-weight="600" fill="var(--${c==='slate'?'ink':c})">${esc(l)}</text>`
+      :`<line x1="${a}" y1="${y+4}" x2="${b}" y2="${y+18}" stroke="var(--${c})" stroke-width="2" marker-end="url(#gah)"/><text x="${(a+b)/2}" y="${y+4}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--${c==='slate'?'ink':c})">${esc(l)}</text>`});
+  return `<div class="card" style="margin-top:14px"><h2>${esc(title)}</h2>${note?`<p class="note" style="margin:4px 0 8px">${esc(note)}</p>`:''}<div class="scroll">${g}</svg></div></div>`}
+function dhcpName(x){const cl=new Set(['0.0.0.0',x.ip].filter(Boolean));return ip=>cl.has(ip)?'client '+x.mac.slice(-8):ip==='255.255.255.255'?'broadcast':ip}
+function dhcpLadder(x){if(!x)return '';const n=dhcpName(x);return genLadder('DHCP exchange',`Client ${x.who}. Green = ACK, red = NAK / Decline, blue = Offer.`,x.msgs,p=>[n(p.src),n(p.dst)],p=>p.dhcp.type+(p.dhcp.yiaddr!=='0.0.0.0'?' '+p.dhcp.yiaddr:p.dhcp.req?' '+p.dhcp.req:''),p=>({ACK:'green',NAK:'red',Decline:'red',Offer:'blue'})[p.dhcp.type]||'slate')}
+function dhcpList(){return `<div class="card"><h2>DHCP exchanges</h2><div class="scroll" style="margin-top:8px;max-height:45vh"><table class="stack" id="dtab"><thead><tr><th>Start</th><th>Client</th><th>Messages</th><th>Result</th></tr></thead><tbody>${DHCPA.map((x,i)=>`<tr data-di="${i}" style="cursor:pointer"${i===DHF?' class="sel"':''}><td><code>${esc(fmtTs(x.first).slice(0,12))}</code></td><td><code>${esc(x.mac)}</code>${macRole(x.mac)?`<br><small class="note">${esc(macRole(x.mac))}</small>`:''}</td><td>${esc(x.seq)}</td><td><span class="badge" style="color:var(--${sc[x.sev]})">${esc(x.res)}</span>${x.detail?`<br><small class="note">${esc(x.detail)}</small>`:''}</td></tr>`).join('')}</tbody></table></div></div>`}
+function dhcpHTML(){const x=DHCPA[DHF]||DHCPA[0];return dhcpList()+`<div class="grid" style="margin-top:14px"><div class="card"><h2>Client ${esc(x.mac)}</h2><p class="note" style="margin:4px 0 10px">Transaction${x.xids.size>1?'s':''} 0x${esc([...x.xids].join(', 0x'))}${x.relay.length?' · relay (giaddr) '+esc(x.relay.join(', ')):''}${x.servers.length?' · server '+esc(x.servers.join(', ')):''}</p>${findingsHTML(x.F)||'<p class="note">No problems in this exchange.</p>'}</div><div class="card"><h2>Options in the answer</h2>${(()=>{const P=[...x.msgs].reverse().find(p=>p.dhcp.op===2);if(!P)return '<p class="note">No answer from a server.</p>';const D=P.dhcp,r=[['Type',D.type],['Your IP',D.yiaddr],['Subnet mask',D.mask],['Gateway',D.router&&D.router.join(', ')],['DNS',D.dns&&D.dns.join(', ')],['Domain',D.domain],['Lease',ttl(D.lease)],['Server',D.sid],['Next server / TFTP',[D.siaddr!=='0.0.0.0'?D.siaddr:'',D.tftp,D.tftp150&&D.tftp150.join(', ')].filter(Boolean).join(' · ')],['Message',D.msg]].filter(([,v])=>v);return `<div class="scroll" style="margin-top:8px"><table class="stack"><tbody>${r.map(([k,v])=>`<tr><td>${esc(k)}</td><td><code>${esc(v)}</code></td></tr>`).join('')}</tbody></table></div>`})()}</div></div>`+dhcpLadder(x)}
 const fmtB=b=>b>1e9?(b/1e9).toFixed(1)+' GB':b>1e6?(b/1e6).toFixed(1)+' MB':b>1e3?(b/1e3).toFixed(1)+' kB':b+' B';
 const macRole=m=>{const v=vendorOf(m);return v.k==='fhrp'?`${v.v}${v.g!=null?', group '+v.g:''}`:v.v||''};
-function summaryText(){const A=AN;const t=[`Capture: ${CAP.file} (${CAP.pk.length} packets, ${A.span?fmtDur(A.span):''})`,'Verdict: '+plain(A.v)];
+function summaryText(){const A=AN;const t=[`Capture: ${CAP.file} (${CAP.pk.length} packets, ${A.span?fmtDur(A.span):''})`,'Verdict: '+plain(TOP.v)];for(const x of DHCPA.slice(0,6))t.push(`- DHCP ${x.mac}: ${x.seq} — ${x.res}${x.detail?' ('+x.detail+')':''}`);
   for(const f of A.F.slice(0,8))t.push('- '+f[1]);for(const c of SIPA.calls.filter(c=>c.sev>=2).slice(0,6))t.push(`- SIP ${c.kind} ${c.from} -> ${c.to}: ${c.res}`);return t.join('\n')}
 const plain=s=>{const d=document.createElement('div');d.innerHTML=s;return d.textContent};
 /* events */
@@ -1052,6 +1142,7 @@ function wire(){
     const tv=e.target.closest('.tlv');if(tv){const all=tv.dataset.v==='all';$('tlall').hidden=!all;$('tlkey').hidden=all;document.querySelectorAll('.tlv').forEach(x=>x.setAttribute('aria-selected',String(x===tv)));return}
     const tr=e.target.closest('tr[data-fi]');if(tr){LADF=+tr.dataset.fi;const L=$('ladder');document.querySelectorAll('tr[data-fi]').forEach(r=>r.classList.toggle('sel',r===tr));if(L){L.outerHTML=ladderCard(AN,LADF);$('ladder').scrollIntoView({behavior:'smooth',block:'nearest'})}return}
     const sr=e.target.closest('tr[data-si]');if(sr){SIPF=+sr.dataset.si;render();return}
+    const dr=e.target.closest('tr[data-di]');if(dr){DHF=+dr.dataset.di;render();return}
     if(e.target.id==='cpysum'){navigator.clipboard&&navigator.clipboard.writeText(summaryText()).then(()=>xtoast('Summary copied'),()=>{})}});
   $('res').addEventListener('input',e=>{if(e.target.id==='cflt')applyFilter()});
   $('gtheme').onclick=()=>{const d=document.documentElement,cur=d.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');d.dataset.theme=cur==='dark'?'light':'dark';try{localStorage.setItem('cs-theme',d.dataset.theme)}catch(e){}};

@@ -9,11 +9,13 @@ Offline packet capture reader for network and security engineers. Open a `.pcap`
 - **Links:** Ethernet (802.1Q / QinQ VLAN tags), Linux cooked "any" (v1 and v2), raw IP, BSD loopback
 - **Network:** IPv4, IPv6 (extension headers, fragments), ARP, IPv6 neighbour discovery, ICMP / ICMPv6
 - **Transport:** TCP (flags, sequence, window, MSS / window scale), UDP
-- **Applications:** DNS (queries, answers, NXDomain / ServFail / Refused, no reply), SIP (requests, responses, SDP) and RTP
+- **Applications:** DHCP / BOOTP (and DHCPv6 message types), DNS (queries, answers, NXDomain / ServFail / Refused, no reply), SIP (requests, responses, SDP) and RTP
 - **Text:** tcpdump, FortiGate sniffer, Palo Alto view-pcap, Check Point fw monitor, ASA / FTD show capture and IOS-XE buffer brief can also be pasted
 
 ## What it tells you
-- **Overview:** one verdict with where the problem is, what to do next, and a copyable summary
+- **Overview:** one verdict across every protocol (the most serious problem first), where the problem is, a plain-English "What's in this capture" summary, what to do next, and a copyable summary
+- **DHCP:** each client's exchange (Discover → Offer → Request → ACK, even when the transaction ID changes), the address, gateway, DNS and lease it got, relay (giaddr), and problems: no offer (missing relay / no server), NAK, Decline (IP conflict), request not answered, offer ignored, two servers answering (rogue DHCP), missing gateway or DNS options
+- **Broadcast and multicast** (DHCP, mDNS, SSDP, NetBIOS, LLMNR…) are listed separately and never flagged as "no reply"
 - **Conversations:** every TCP / UDP flow with its result (SYN with no answer, refused, reset, ICMP rejected, one-way, retransmissions, zero window) and a packet ladder per flow
 - **SIP calls:** each dialog's result (answered, busy, 4xx/5xx with the meaning, no response, 200 OK without ACK), call flow ladder, SDP offer / answer, private IPs in SDP behind NAT, hold, and RTP per direction with lost packets (one-way audio)
 - **DNS:** each lookup with server, answer or error, retries and response time
