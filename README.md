@@ -9,16 +9,24 @@ Offline packet capture reader for network and security engineers. Open a `.pcap`
 - **Links:** Ethernet (802.1Q / QinQ VLAN tags), Linux cooked "any" (v1 and v2), raw IP, BSD loopback
 - **Network:** IPv4, IPv6 (extension headers, fragments), ARP, IPv6 neighbour discovery, ICMP / ICMPv6
 - **Transport:** TCP (flags, sequence, window, MSS / window scale), UDP
-- **Applications:** DNS (queries, answers, NXDomain / ServFail / Refused, no reply), SIP (requests, responses, SDP) and RTP
+- **Applications:** DHCP / BOOTP (and DHCPv6 message types), DNS (queries, answers, NXDomain / ServFail / Refused, no reply), SIP (requests, responses, SDP) and RTP
 - **Text:** tcpdump, FortiGate sniffer, Palo Alto view-pcap, Check Point fw monitor, ASA / FTD show capture and IOS-XE buffer brief can also be pasted
 
 ## What it tells you
-- **Overview:** one verdict with where the problem is, what to do next, and a copyable summary
-- **Conversations:** every TCP / UDP flow with its result (SYN with no answer, refused, reset, ICMP rejected, one-way, retransmissions, zero window) and a packet ladder per flow
-- **SIP calls:** each dialog's result (answered, busy, 4xx/5xx with the meaning, no response, 200 OK without ACK), call flow ladder, SDP offer / answer, private IPs in SDP behind NAT, hold, and RTP per direction with lost packets (one-way audio)
-- **DNS:** each lookup with server, answer or error, retries and response time
-- **Hosts:** IPs with MAC vendor (HSRP / VRRP virtual MACs recognised), TTLs and ports contacted
-- **Packets:** key packets or the full timeline with gaps marked
+A left-hand menu lists every analysis; the ones found in the capture light up with a count and a red / amber dot.
+
+- **Overview:** one verdict across every protocol (most serious first), where the problem is, a plain-English "What's in this capture", all findings grouped by area, copyable summary
+- **Slowness:** for every TCP connection, where the time goes (DNS lookup, connection retries, TCP round trip, TLS handshake, server response) as a bar, plus retransmissions / packet loss, zero window (which side), and DNS delays such as a dead first DNS server or slow AAAA lookups
+- **Paths & MTU:** MSS per connection (1460 / PPPoE / tunnel clamping), different MSS to the same server (multiple paths, load balancers, SD-WAN), TTL by source (ECMP, route change, asymmetric routing), several gateway MACs, MTU black holes, fragmentation-needed ICMP, IP fragments, one-direction flows
+- **Conversations:** every TCP / UDP flow with its result and a packet ladder
+- **DNS:** each lookup with server, answer or error, retries and time
+- **DHCP:** each client's exchange (even when the transaction ID changes), address / gateway / DNS / lease / relay, no offer, NAK, Decline, rogue second server, missing options
+- **TLS & certificates:** SNI, versions, cipher, ALPN, handshake time; reset / closed / unanswered ClientHello (SNI filtering, large post-quantum ClientHello and MTU), alerts with their meaning and who sent them; certificate chain (TLS 1.2): expired, not yet valid, name mismatch, self-signed, missing intermediate, SHA-1, SSL-inspection issuer; OCSP / CRL checks that fail, are slow or cannot resolve
+- **HTTP (clear text):** requests and answers, status codes, response time, proxy authentication
+- **BGP:** session setup (no answer, refused, TCP MD5 on one side), OPEN parameters (AS incl. 4-byte, hold time, router ID, address families), NOTIFICATION codes explained, keepalive gaps vs hold time, updates and prefixes, resets without NOTIFICATION
+- **SIP & RTP:** each call's result, call flow, SDP, NAT / private IPs, one-way audio and RTP loss
+- **Hosts / Packets:** IPs with MAC vendor, TTL, ports; key packets or the full timeline
+- **Wireshark filters:** display filters built from this capture's addresses, names and problems, ready to copy
 
 ## Use
 Open `index.html` (or the live page), drop a capture, or click **Try the sample**. Up to 300,000 packets are analysed per file.
