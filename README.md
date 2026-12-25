@@ -21,9 +21,17 @@ A left-hand menu lists every analysis; the ones found in the capture light up wi
 - **Conversations:** every TCP / UDP flow with its result and a packet ladder
 - **DNS:** each lookup with server, answer or error, retries and time
 - **DHCP:** each client's exchange (even when the transaction ID changes), address / gateway / DNS / lease / relay, no offer, NAK, Decline, rogue second server, missing options
-- **TLS & certificates:** SNI, versions, cipher, ALPN, handshake time; reset / closed / unanswered ClientHello (SNI filtering, large post-quantum ClientHello and MTU), alerts with their meaning and who sent them; certificate chain (TLS 1.2): expired, not yet valid, name mismatch, self-signed, missing intermediate, SHA-1, SSL-inspection issuer; OCSP / CRL checks that fail, are slow or cannot resolve
+- **TLS & certificates:** SNI, versions, ClientHello → ServerHello timing, cipher, ALPN, handshake time; reset / closed / unanswered ClientHello (SNI filtering, large post-quantum ClientHello and MTU), alerts with their meaning and who sent them; certificate chain (TLS 1.2): expired, not yet valid, name mismatch, self-signed, missing intermediate, SHA-1, SSL-inspection issuer; OCSP / CRL checks that fail, are slow or cannot resolve
 - **HTTP (clear text):** requests and answers, status codes, response time, proxy authentication
 - **BGP:** session setup (no answer, refused, TCP MD5 on one side), OPEN parameters (AS incl. 4-byte, hold time, router ID, address families), NOTIFICATION codes explained, keepalive gaps vs hold time, updates and prefixes, resets without NOTIFICATION
+- **QUIC / HTTP3:** QUIC connections and UDP 443 that gets no answer (blocked QUIC, fallback delay)
+- **SMB:** dialect, signing, SMB1 use, NT status errors explained (logon failure, access denied, bad share name, locked / expired / disabled accounts, trust failures), slow replies, chatty-over-latency estimate
+- **Kerberos:** KRB-ERROR codes explained (pre-auth failed, unknown SPN with the SPN name, clock skew with both times, etype not supported, revoked account, wrong key), unanswered KDCs
+- **LDAP:** bind and search results with AD sub-codes (52e, 775, 532…), signing required, clear-text simple binds, slow searches
+- **RADIUS:** Access-Reject with the Reply-Message, unanswered requests (shared secret / unknown NAS), slow answers
+- **IKE / IPsec:** IKEv1 / IKEv2 negotiations, NO_PROPOSAL_CHOSEN, INVALID_KE, AUTHENTICATION_FAILED, TS_UNACCEPTABLE, no answer from the peer, IKE_AUTH lost to fragmentation, restarts after IKE_AUTH, NAT-T
+- **ICMP & ping:** ping loss and RTT per target, routing loops (same packet with falling TTL), redirects, unreachables by type, traceroutes
+- **NTP:** unanswered requests, unsynchronised servers, Kiss-o'-Death, time offset vs the capture clock
 - **SIP & RTP:** each call's result, call flow, SDP, NAT / private IPs, one-way audio and RTP loss
 - **Hosts / Packets:** IPs with MAC vendor, TTL, ports; key packets or the full timeline
 - **Wireshark filters:** display filters built from this capture's addresses, names and problems, ready to copy
