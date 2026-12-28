@@ -521,7 +521,7 @@ function unwrapTerm(text){/* undo terminal wrapping: PuTTY pastes wrapped rows p
     const runs=[...l.matchAll(/ {20,}/g)];
     if(runs.length&&runs[0].index>=40){const R=runs[0].index+runs[0][0].length;let W=Math.max(...runs.map(r=>r.index%R));if([79,131,199,239].includes(W))W++;if(!(W>=40&&W<=R))W=runs[0].index;let j='';for(let k=0;k*R<l.length;k++)j+=l.slice(k*R,k*R+W);l=j.replace(/\s+$/,'')}
     const p=out.length?out[out.length-1]:'';
-    if(p&&l&&!TS.test(l)&&/^\s*\d{1,2}:\d\d:\d\d\.\d+\s/.test(p)&&(p.length===80||p.length===132||p.length===79||p.length===131)){out[out.length-1]=p+(p.length%2?' ':'')+l;continue}
+    if(p&&l&&!TS.test(l)&&(/^\s*\d{1,2}:\d\d:\d\d\.\d+\s/.test(p)||/^\s*\d+\s+\d+\.\d+\s/.test(p)||/^\[vs_\d+\]|^\s*\w+:[io]\[/i.test(p))&&(p.length===80||p.length===132||p.length===79||p.length===131)){out[out.length-1]=p+(p.length%2?' ':'')+l;continue}
     out.push(l)}
   return out.join('\n')}
 const unpack=(n,p)=>{for(let i=0;i<p.length;){const L=+p[i];DB.set(p.slice(i+1,i+1+L),n[parseInt(p.slice(i+1+L,i+4+L),36)]);i+=4+L}};
